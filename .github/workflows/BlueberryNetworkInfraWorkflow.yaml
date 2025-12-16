@@ -1,0 +1,22 @@
+name: Blueberry Network Infra Workflow
+
+on:
+  push:
+    paths:
+      - "Blueberry.Network.Terraform/**"
+      - ".github/workflows/BlueberryNetworkInfra*.yaml"
+    branches:
+      - main
+
+jobs:
+  Pipeline:
+    name: "Blueberry Network Infra Pipeline"
+    uses: ./.github/workflows/BlueberryNetworkInfraPipeline.yaml
+    strategy:
+      max-parallel: 1
+      fail-fast: true
+      matrix:
+        environment: [staging, production]
+    secrets: inherit
+    with:
+      environment: ${{ matrix.environment }}

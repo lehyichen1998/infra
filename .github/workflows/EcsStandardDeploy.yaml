@@ -1,0 +1,67 @@
+name: "ECS Standard Deploy"
+run-name: "${{ inputs.ecs-project-name }} - ${{ inputs.environment }}"
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        type: string
+        required: true
+      working-directory:
+        type: string
+        required: true
+      ecs-project-name:
+        type: string
+        required: true
+
+jobs:
+  build:
+    name: "Deploy"
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v3
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v2
+        with:
+          role-to-assume: ${{ secrets.ROLE_TO_ASSUME }}
+          role-session-name: ${{ secrets.ROLE_SESSION_NAME }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Login to AWS repository
+        id: ecr-login
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build image metadata
+        id: meta
+        uses: docker/metadata-action@v4
+        with:
+          images: ${{ steps.ecr-login.outputs.registry }}/${{ inputs.ecs-project-name }}-ecr
+          tags: |
+            type=sha,value=${{ github.short_sha }}
+            type=raw,value=latest
+      - id: short-sha
+        uses: hudsonm62/short-sha@v1
+      - name: Build, tag, and push to ECR
+        id: docker-build
+        uses: docker/build-push-action@v3
+        with:
+          context: .
+          file: ${{ inputs.working-directory }}/Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            DD_GIT_REPOSITORY_URL=${{ github.server_url }}/${{ github.repository }}
+            DD_GIT_COMMIT_SHA=${{ github.sha }}
+            ASPNETCORE_ENVIRONMENT=${{ inputs.environment }}
+            DD_VERSION=${{ steps.short-sha.outputs.sha }}
+
+      - name: Deploy latest image to container
+        run: |
+          aws ecs update-service --cluster ${{ inputs.ecs-project-name }}-cluster --service ${{ inputs.ecs-project-name }} --force-new-deployment

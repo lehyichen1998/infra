@@ -1,0 +1,108 @@
+name: Provision AWS Resources
+run-name: Provision AWS Resources
+
+concurrency:
+  group: "core-infrastructure"
+  cancel-in-progress: false
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: "The environment to deploy to."
+        type: string
+        required: true
+      working-directory:
+        description: "The working directory to provision infrastructure for."
+        type: string
+        required: true
+      bucket-name:
+        description: "The name of the bucket to store the state file in."
+        type: string
+        required: true
+      mode:
+        description: "Whether to run terraform destroy first."
+        type: string
+        default: "apply"
+      use-github-token:
+        description: "Whether to use the github token."
+        type: boolean
+      token-variable-name:
+        description: "Name of the GitHub token secret to use"
+        type: string
+        required: false
+        default: "GH_TOKEN"
+
+jobs:
+  provision-infrastructure:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    environment: ${{ inputs.environment }}
+    env:
+      TF_VAR_doppler_token: ${{ secrets.DOPPLER_TOKEN }}
+      TF_VAR_cloudflare_api_token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      TF_VAR_datadog_api_key: ${{ secrets.DATADOG_API_KEY }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v3
+      - name: Configure github-token
+        if: ${{ inputs.use-github-token == true }}
+        run: |
+          git config --global url."https://${{ secrets[inputs.token-variable-name] }}@github.com".insteadOf "https://github.com"
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v2
+        with:
+          role-to-assume: ${{ secrets.ROLE_TO_ASSUME }}
+          role-session-name: ${{ secrets.ROLE_SESSION_NAME }}
+          aws-region: ${{ secrets.AWS_REGION }}
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v1
+        with:
+          terraform_version: 1.4.2
+      - name: Terraform Init
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          BACKEND_BUCKET: ${{ inputs.bucket-name }}
+        run: terraform init -backend-config="bucket=$BACKEND_BUCKET"
+      - name: Terraform Plan
+        if: ${{ inputs.mode == 'destroy' }}
+        working-directory: ${{ inputs.working-directory }}
+        run: |
+          VAR_FILE="${{ inputs.environment }}.tfvars"
+          if [ -f "$VAR_FILE" ]; then
+            terraform plan -destroy -var-file="$VAR_FILE"
+          else
+            terraform plan -destroy
+          fi
+      - name: Terraform Destroy
+        if: ${{ inputs.mode == 'destroy' }}
+        working-directory: ${{ inputs.working-directory }}
+        run: |
+          VAR_FILE="${{ inputs.environment }}.tfvars"
+          if [ -f "$VAR_FILE" ]; then
+            terraform destroy -auto-approve -var-file="$VAR_FILE"
+          else
+            terraform destroy -auto-approve
+          fi
+      - name: Terraform Plan
+        if: ${{ inputs.mode == 'apply' }}
+        working-directory: ${{ inputs.working-directory }}
+        run: |
+          VAR_FILE="${{ inputs.environment }}.tfvars"
+          if [ -f "$VAR_FILE" ]; then
+            terraform plan -var-file="$VAR_FILE"
+          else
+            terraform plan
+          fi
+      - name: Terraform Apply
+        if: ${{ inputs.mode == 'apply' }}
+        working-directory: ${{ inputs.working-directory }}
+        run: |
+          VAR_FILE="${{ inputs.environment }}.tfvars"
+          if [ -f "$VAR_FILE" ]; then
+            terraform apply -auto-approve -var-file="$VAR_FILE"
+          else
+            terraform apply -auto-approve
+          fi

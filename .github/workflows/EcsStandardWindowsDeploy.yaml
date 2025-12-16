@@ -1,0 +1,59 @@
+name: "ECS Standard Deploy"
+run-name: "${{ inputs.ecs-project-name }} - ${{ inputs.environment }}"
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        type: string
+        required: true
+      working-directory:
+        type: string
+        required: true
+      ecs-project-name:
+        type: string
+        required: true
+
+jobs:
+  build:
+    name: "Deploy"
+    runs-on: windows-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v3
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v2
+        with:
+          role-to-assume: ${{ secrets.ROLE_TO_ASSUME }}
+          role-session-name: ${{ secrets.ROLE_SESSION_NAME }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Login to AWS repository
+        id: ecr-login
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - id: short-sha
+        uses: hudsonm62/short-sha@v1
+
+      - name: Build, tag, and push to ECR
+        run: |
+          aws ecr get-login-password --region ${{ secrets.AWS_REGION }} | docker login --username AWS --password-stdin ${{ steps.ecr-login.outputs.registry }}/${{ inputs.ecs-project-name }}-ecr
+          docker build --rm --pull -f ${{ inputs.working-directory }}/Dockerfile `
+          --build-arg DD_GIT_REPOSITORY_URL=${{ github.server_url }}/${{ github.repository }} `
+          --build-arg DD_GIT_COMMIT_SHA=$(git rev-parse HEAD) `
+          --build-arg ASPNETCORE_ENVIRONMENT=${{ inputs.environment }} `
+          --build-arg DD_VERSION=$(echo ${{ steps.short-sha.outputs.sha }}) `
+          -t ${{ steps.ecr-login.outputs.registry }}/${{ inputs.ecs-project-name }}-ecr:latest `
+          -t ${{ steps.ecr-login.outputs.registry }}/${{ inputs.ecs-project-name }}-ecr:sha-${{ steps.short-sha.outputs.sha }} `
+          -m 2GB --platform=windows/amd64 .
+          docker push ${{ steps.ecr-login.outputs.registry }}/${{ inputs.ecs-project-name }}-ecr:latest 
+          docker push ${{ steps.ecr-login.outputs.registry }}/${{ inputs.ecs-project-name }}-ecr:sha-${{ steps.short-sha.outputs.sha }}
+
+      - name: Deploy latest image to container
+        run: |
+          aws ecs update-service --cluster ${{ inputs.ecs-project-name }}-cluster --service ${{ inputs.ecs-project-name }} --force-new-deployment

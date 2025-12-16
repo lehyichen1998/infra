@@ -1,0 +1,28 @@
+name: "Blueberry Network Infra Pipeline"
+run-name: "Blueberry Network Infra Pipeline ${{ inputs.environment }}"
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      environment:
+        type: string
+        required: true
+        description: "The environment to deploy to."
+
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  Deploy:
+    uses: ./.github/workflows/ProvisionAwsResources.yaml
+    secrets: inherit
+    with:
+      environment: ${{ inputs.environment }}
+      working-directory: Blueberry.Network.Terraform
+      bucket-name: ${{ inputs.environment == 'production' && 'blueberry-terraform-prod' || inputs.environment == 'staging' && 'blueberry-terraform-staging' }}

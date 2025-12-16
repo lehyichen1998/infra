@@ -1,0 +1,57 @@
+name: "Recycle Lambda Function Image"
+run-name: "Recycle image for ${{ inputs.lambda_function_name }} in ${{ inputs.environment }}"
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        type: string
+        required: true
+      aws_regions:
+        type: string
+        default: '["ap-southeast-2"]' # e.g. ["ap-southeast-2","eu-west-2","us-east-1"]
+      lambda_function_name:
+        type: string
+        required: true
+      ecr_repository_name:
+        type: string
+        required: true
+      image_tag:
+        type: string
+        default: latest
+
+jobs:
+  recycle-lambda-image:
+    name: Recycle lambda in ${{ matrix.region }}
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      id-token: write
+      contents: read
+    strategy:
+      matrix:
+        region: ${{ fromJson(inputs.aws_regions) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.ROLE_TO_ASSUME }}
+          role-session-name: ${{ secrets.ROLE_SESSION_NAME }}
+          aws-region: ${{ matrix.region }}
+
+      - name: Get AWS Account ID
+        id: aws-account-id
+        run: echo "account_id=$(aws sts get-caller-identity --query Account --output text)" >> $GITHUB_OUTPUT
+        shell: bash
+
+      - name: Update lambda function
+        shell: bash
+        run: |
+          registry="${{ steps.aws-account-id.outputs.account_id }}.dkr.ecr.${{ matrix.region }}.amazonaws.com"
+          image_uri="$registry/${{ inputs.ecr_repository_name }}:${{ inputs.image_tag }}"
+          echo "Updating lambda function '${{ inputs.lambda_function_name }}' with image '$image_uri'"
+          aws lambda update-function-code --function-name ${{ inputs.lambda_function_name }} --image-uri "$image_uri"
+          echo "Lambda function update initiated." 
